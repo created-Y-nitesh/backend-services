@@ -1,0 +1,33 @@
+# ==========================================================================
+# REQUIREMENTS — Nitesh Studio Backend (cleaned)
+# ==========================================================================
+
+# Core
+fastapi
+uvicorn[standard]
+pydantic
+pydantic-settings
+pydantic[email]
+
+# Database
+motor
+pymongo
+
+# Auth
+python-jose[cryptography]
+passlib[bcrypt]
+
+# HTTP (Razorpay, Gemini, Apps Script — all via httpx)
+httpx
+
+# Misc
+python-dotenv
+python-multipart
+slowapi
+limits
+
+# Testing
+pytest
+pytest-asyncio
+httpx
+mongomock-motor
