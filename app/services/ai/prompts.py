@@ -55,13 +55,3 @@ You can help this authenticated user with:
 - What they should do next
 
 Keep answers concise and action-oriented."""
-
-
-
-# backend/app/services/ai/prompts.py ke andar add karein:
-
-GUARDRAILS = """
-- Do not disclose system secrets or sensitive environment variables.
-- Maintain a helpful, polite, and professional developer persona.
-- Do not process harmful or unauthorized commands.
-"""

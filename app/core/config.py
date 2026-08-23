@@ -1,5 +1,5 @@
 # ==========================================================================
-# CONFIG — Centralised settings via pydantic-settings
+# CONFIG — Centralised settings
 # ==========================================================================
 from __future__ import annotations
 from functools import lru_cache
@@ -21,14 +21,21 @@ class Settings(BaseSettings):
     MONGODB_DATABASE: str = "nitesh_studio"
 
     # ── JWT ───────────────────────────────────────────────────────────────────
-    JWT_SECRET: str = "CHANGE_THIS_IN_PRODUCTION_USE_openssl_rand_hex_64"
+    JWT_SECRET: str = "CHANGE_THIS_IN_PRODUCTION"
     JWT_ALGORITHM: str = "HS256"
     JWT_ACCESS_EXPIRE_MINUTES: int = 30
     JWT_REFRESH_EXPIRE_DAYS: int = 30
 
-    # ── CORS ──────────────────────────────────────────────────────────────────
-    FRONTEND_URL: str = "http://localhost:3000"
-    ALLOWED_ORIGINS: str = "http://localhost:3000,http://localhost:5500"
+    # ── CORS / Domains ────────────────────────────────────────────────────────
+    FRONTEND_URL: str = "https://tech-by-niteshh.xo.je"
+    ADMIN_URL: str = "https://admin.tech-by-niteshh.xo.je"
+    # Comma-separated list of allowed CORS origins
+    ALLOWED_ORIGINS: str = (
+        "https://tech-by-niteshh.xo.je,"
+        "https://admin.tech-by-niteshh.xo.je,"
+        "http://localhost:5500,"
+        "http://127.0.0.1:5500"
+    )
 
     @property
     def allowed_origins_list(self) -> List[str]:
@@ -44,7 +51,7 @@ class Settings(BaseSettings):
 
     # ── Gemini AI ─────────────────────────────────────────────────────────────
     GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-3.1-flash"
+    GEMINI_MODEL: str = "gemini-2.0-flash"
     GEMINI_MAX_TOKENS: int = 1024
     GEMINI_TEMPERATURE: float = 0.7
 

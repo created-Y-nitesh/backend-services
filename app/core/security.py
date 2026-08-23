@@ -65,9 +65,30 @@ COOKIE_ACCESS  = "access_token"
 COOKIE_REFRESH = "refresh_token"
 
 def cookie_kwargs(secure: bool = True) -> dict:
-    return {
-        "httponly": True,
-        "secure": secure,
-        "samesite": "lax",
-        "domain": None,
-    }
+    """
+    Cross-site cookie config for Vercel backend ↔ InfinityFree frontends.
+    
+    Because the backend (backend-services-eosin.vercel.app) and frontends
+    (tech-by-niteshh.xo.je, admin.tech-by-niteshh.xo.je) are on different
+    domains, cookies MUST use SameSite=None + Secure=True for cross-site
+    credentialed requests (credentials: "include") to work in browsers.
+    
+    SameSite=Lax only works for same-site requests. In production with
+    cross-origin frontend/backend, we need None+Secure.
+    """
+    if secure:
+        # Production: cross-site, requires SameSite=None + Secure
+        return {
+            "httponly": True,
+            "secure": True,
+            "samesite": "none",
+            "domain": None,
+        }
+    else:
+        # Local dev: same-site, Lax is fine
+        return {
+            "httponly": True,
+            "secure": False,
+            "samesite": "lax",
+            "domain": None,
+        }

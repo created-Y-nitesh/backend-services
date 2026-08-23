@@ -56,23 +56,19 @@ class AuthService:
         except Exception as e:
             logger.warning("Welcome notification failed: %s", e)
 
-        # Sync to Google Sheets via Apps Script. Best-effort now; on failure
-        # a sync job is queued so it can be retried later. Either way,
-        # MongoDB user creation above has already succeeded and is final.
+        # Sync to Google Sheets via Apps Script (non-blocking)
         try:
-            from app.services.sync_jobs import queue_sync
-            await queue_sync(
-                self.repo.col.database, "user", user_id, "add_user",
-                {
-                    "user_id": user_id,
-                    "name": name.strip(),
-                    "email": email,
-                    "telegram_username": telegram_username or "",
-                    "company": company or "",
-                    "registered_at": datetime.now(tz=timezone.utc).isoformat(),
-                    "status": "active",
-                },
-            )
+            import asyncio
+            from app.services.apps_script import AppsScriptService
+            asyncio.create_task(AppsScriptService.add_user(
+                user_id=user_id,
+                name=name.strip(),
+                email=email,
+                telegram_username=telegram_username or "",
+                company=company or "",
+                registered_at=datetime.now(tz=timezone.utc).isoformat(),
+                status="active",
+            ))
         except Exception as e:
             logger.warning("Apps Script user sync failed: %s", e)
 
@@ -105,6 +101,7 @@ class AuthService:
             "refresh_token": refresh_token,
             "user_id": user_id,
             "role": role,
+            "name": doc.get("name", ""),
         }
 
     async def refresh(self, refresh_token: str) -> dict:
@@ -168,41 +165,4 @@ class AuthService:
         doc.pop("verification_token_hash", None)
         doc.pop("reset_token_hash", None)
         doc.pop("reset_token_expires", None)
-        # fullName/telegramUsername mirror the frontend's camelCase field
-        # expectations (app.js, dashboard.js, profile.js) without forcing
-        # every other backend response to switch naming conventions.
-        doc["fullName"] = doc.get("name")
-        doc["telegramUsername"] = doc.get("telegram_username")
         return doc
-
-    async def update_profile(self, user_id: str, updates: dict) -> dict:
-        clean = {k: v for k, v in updates.items() if v is not None}
-        if not clean:
-            return await self.get_current_user(user_id)
-        await self.repo.update(user_id, clean)
-        doc = await self.get_current_user(user_id)
-
-        # Mirror the updated contact fields to Google Sheets via Apps
-        # Script. MongoDB is already updated and authoritative regardless
-        # of whether this sync succeeds.
-        try:
-            from app.services.sync_jobs import queue_sync
-            await queue_sync(self.repo.col.database, "user", user_id, "update_user", {
-                "user_id": user_id,
-                "name": doc.get("name"),
-                "email": doc.get("email"),
-                "telegram_username": doc.get("telegram_username") or "",
-                "company": doc.get("company") or "",
-                "country": doc.get("country") or "",
-                "phone": doc.get("phone") or "",
-            })
-        except Exception as e:
-            logger.warning("Apps Script user update sync failed: %s", e)
-
-        return doc
-
-    async def change_password(self, user_id: str, current_password: str, new_password: str) -> None:
-        doc = await self.repo.find_by_id(user_id)
-        if not doc or not verify_password(current_password, doc.get("password_hash", "")):
-            raise UnauthorizedError("Current password is incorrect.")
-        await self.repo.update(user_id, {"password_hash": hash_password(new_password)})

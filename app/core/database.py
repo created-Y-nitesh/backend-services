@@ -99,22 +99,9 @@ async def _create_indexes() -> None:
             IndexModel([("client_id", ASCENDING)], name="client_id"),
             IndexModel([("status", ASCENDING)], name="status"),
         ],
-        "contacts": [
+        "contact_submissions": [
             IndexModel([("email", ASCENDING)], name="email"),
-            IndexModel([("created_at", DESCENDING)], name="created_at_desc"),
-        ],
-        "certifications": [
-            IndexModel([("id", ASCENDING)], unique=True, name="cert_id_unique"),
             IndexModel([("status", ASCENDING)], name="status"),
-            IndexModel([("display_order", ASCENDING)], name="display_order"),
-        ],
-        "webhook_events": [
-            IndexModel([("event_id", ASCENDING)], unique=True, name="event_id_unique"),
-            IndexModel([("received_at", DESCENDING)], name="received_at_desc"),
-        ],
-        "sync_jobs": [
-            IndexModel([("status", ASCENDING)], name="status"),
-            IndexModel([("entity_type", ASCENDING), ("entity_id", ASCENDING)], name="entity"),
             IndexModel([("created_at", DESCENDING)], name="created_at_desc"),
         ],
         "audit_logs": [

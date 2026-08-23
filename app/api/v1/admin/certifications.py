@@ -1,16 +1,15 @@
 # ==========================================================================
-# ADMIN CERTIFICATIONS — MongoDB is the source of truth; Apps Script/Sheets
-# is a secondary mirror synced after every write.
+# ADMIN CERTIFICATIONS — via Apps Script → Google Sheets
 # ==========================================================================
 from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
-from fastapi import APIRouter, BackgroundTasks
+from fastapi import APIRouter
 from pydantic import BaseModel
 from typing import Optional
 
 from app.api.dependencies import DB, AdminUser
-from app.services.sync_jobs import queue_sync
+from app.services.apps_script import AppsScriptService
 from app.core.exceptions import NotFoundError
 
 router = APIRouter(prefix="/admin/certifications", tags=["admin"])
@@ -45,55 +44,29 @@ class CertUpdate(BaseModel):
     status: Optional[str] = None
 
 
-@router.get("")
-async def list_certs(admin_id: AdminUser, db: DB):
-    cursor = db["certifications"].find({}).sort("display_order", 1)
-    certs = await cursor.to_list(200)
-    for c in certs:
-        c["_id"] = str(c["_id"])
-    return {"success": True, "data": certs}
-
-
 @router.post("", status_code=201)
-async def add_cert(body: CertCreate, admin_id: AdminUser, background_tasks: BackgroundTasks, db: DB):
+async def add_cert(body: CertCreate, admin_id: AdminUser, db: DB):
     cert_id = str(uuid.uuid4())[:8]
-    now = datetime.now(tz=timezone.utc).isoformat()
     data = body.model_dump()
-    data.update({"id": cert_id, "status": "active", "created_at": now, "updated_at": now})
+    data["id"] = cert_id
+    data["created_at"] = datetime.now(tz=timezone.utc).isoformat()
+    data["updated_at"] = datetime.now(tz=timezone.utc).isoformat()
+    data["status"] = "active"
 
-    # MongoDB is the source of truth — write here first.
-    await db["certifications"].insert_one(dict(data))
-
-    # Mirror to Google Sheets via Apps Script; queued for retry on failure.
-    background_tasks.add_task(queue_sync, db, "certificate", cert_id, "add_certificate", data)
-
-    return {"success": True, "data": {"cert_id": cert_id, "message": "Certification added."}}
+    ok = await AppsScriptService.add_certificate(data)
+    return {"success": ok, "data": {"cert_id": cert_id,
+            "message": "Certification added." if ok else "Queued for sync."}}
 
 
 @router.put("/{cert_id}")
-async def update_cert(cert_id: str, body: CertUpdate, admin_id: AdminUser, background_tasks: BackgroundTasks, db: DB):
-    existing = await db["certifications"].find_one({"id": cert_id})
-    if not existing:
-        raise NotFoundError("Certification")
-
+async def update_cert(cert_id: str, body: CertUpdate, admin_id: AdminUser, db: DB):
     data = {k: v for k, v in body.model_dump().items() if v is not None}
     data["updated_at"] = datetime.now(tz=timezone.utc).isoformat()
-
-    await db["certifications"].update_one({"id": cert_id}, {"$set": data})
-
-    background_tasks.add_task(
-        queue_sync, db, "certificate", cert_id, "update_certificate", {"cert_id": cert_id, **data},
-    )
-
-    return {"success": True, "data": {"message": "Updated."}}
+    ok = await AppsScriptService.update_certificate(cert_id, data)
+    return {"success": True, "data": {"message": "Updated." if ok else "Queued for sync."}}
 
 
 @router.delete("/{cert_id}")
-async def delete_cert(cert_id: str, admin_id: AdminUser, background_tasks: BackgroundTasks, db: DB):
-    result = await db["certifications"].delete_one({"id": cert_id})
-    if result.deleted_count == 0:
-        raise NotFoundError("Certification")
-
-    background_tasks.add_task(queue_sync, db, "certificate", cert_id, "delete_certificate", {"cert_id": cert_id})
-
-    return {"success": True, "data": {"message": "Deleted."}}
+async def delete_cert(cert_id: str, admin_id: AdminUser, db: DB):
+    ok = await AppsScriptService.delete_certificate(cert_id)
+    return {"success": True, "data": {"message": "Deleted." if ok else "Queued for sync."}}
