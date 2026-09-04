@@ -4,10 +4,12 @@
 from __future__ import annotations
 import logging
 from typing import Optional
-from fastapi import APIRouter, Cookie
+from fastapi import APIRouter, Cookie, Request
 from pydantic import BaseModel
 
 from app.api.dependencies import DB
+from app.core.config import settings
+from app.core.limiter import limiter
 from app.core.security import COOKIE_ACCESS, decode_token
 from app.services.ai.provider import get_ai_provider
 from app.services.ai.prompts import SYSTEM_PROMPT_PUBLIC, SYSTEM_PROMPT_AUTHENTICATED
@@ -38,7 +40,9 @@ def _extract_user_id(token: Optional[str]) -> Optional[str]:
 
 
 @router.post("/chat")
+@limiter.limit(settings.RATE_LIMIT_AI)
 async def chat(
+    request: Request,
     body: ChatRequest,
     db: DB,
     access_token: Optional[str] = Cookie(default=None, alias=COOKIE_ACCESS),

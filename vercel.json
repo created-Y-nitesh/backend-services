@@ -2,20 +2,15 @@
   "version": 2,
   "builds": [
     {
-      "src": "app/main.py",
+      "src": "api/index.py",
       "use": "@vercel/python",
       "config": {
-        "maxLambdaSize": "50mb"
+        "includeFiles": ["app/**", "requirements.txt"],
+        "maxLambdaSize": "45mb"
       }
     }
   ],
   "routes": [
-    {
-      "src": "/(.*)",
-      "dest": "app/main.py"
-    }
-  ],
-  "env": {
-    "APP_ENV": "production"
-  }
+    { "src": "/(.*)", "dest": "api/index.py" }
+  ]
 }

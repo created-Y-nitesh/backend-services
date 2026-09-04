@@ -33,10 +33,20 @@ async def _call(action: str, data: dict[str, Any], request_id: Optional[str] = N
         "data": data,
     }
     try:
-        async with httpx.AsyncClient(timeout=20) as client:
+        # An Apps Script web app answers /exec with a 302 to
+        # script.googleusercontent.com and only serves the real body there,
+        # so redirects must be followed or every call fails on the redirect.
+        async with httpx.AsyncClient(timeout=20, follow_redirects=True) as client:
             r = await client.post(settings.GOOGLE_APPS_SCRIPT_URL, json=payload)
             r.raise_for_status()
-            return True
+            # Apps Script's ContentService cannot set a real HTTP status code —
+            # doPost() always replies 200 even for "Unauthorized"/"Unknown
+            # action" failures. The *body* is the actual source of truth.
+            body = r.json()
+            if body.get("error"):
+                logger.warning("Apps Script action '%s' rejected: %s", action, body.get("error"))
+                return False
+            return bool(body.get("ok"))
     except Exception as e:
         logger.warning("Apps Script call '%s' failed: %s", action, e)
         return False

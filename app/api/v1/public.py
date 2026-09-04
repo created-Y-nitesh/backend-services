@@ -14,9 +14,14 @@ router = APIRouter(prefix="/public", tags=["public"])
 @router.get("/projects")
 async def list_projects(db: DB, page: int = 1, limit: int = 12, category: str | None = None):
     repo = PortfolioProjectRepository(db)
+    # "all" is the frontend filter bar's sentinel for "no category filter".
+    if category in ("all", ""):
+        category = None
+    page = max(page, 1)
+    limit = max(1, min(limit, 50))
     skip = (page - 1) * limit
     projects = await repo.list_published(skip=skip, limit=limit, category=category)
-    total = await repo.count()
+    total = await repo.count(published_only=True, category=category)
     cleaned = [{k: v for k, v in p.items() if k != "admin_note"} for p in projects]
     for p in cleaned:
         if "_id" in p: p["_id"] = str(p["_id"])
@@ -90,6 +95,6 @@ async def site_config(db: DB):
 
 @router.get("/stats")
 async def public_stats(db: DB):
-    portfolio_count = await PortfolioProjectRepository(db).count()
+    portfolio_count = await PortfolioProjectRepository(db).count(published_only=True)
     completed = await ClientProjectRepository(db).count(status="COMPLETED")
     return {"success": True, "data": {"portfolio_projects": portfolio_count, "completed_projects": completed}}

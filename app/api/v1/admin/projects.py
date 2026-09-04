@@ -92,8 +92,8 @@ async def list_client_projects(admin_id: AdminUser, db: DB, page: int = 1, limit
 
 
 @router.patch("/projects/client/{project_id}/status")
-async def update_project_status(project_id: str, status: str, progress: int | None = None,
-                                admin_id: AdminUser = None, db: DB = None):
+async def update_project_status(project_id: str, admin_id: AdminUser, db: DB,
+                                status: str, progress: int | None = None):
     repo = ClientProjectRepository(db)
     proj = await repo.find_by_id(project_id)
     if not proj: raise NotFoundError("Project")
@@ -115,8 +115,8 @@ async def list_all_requests(admin_id: AdminUser, db: DB, page: int = 1, limit: i
 
 
 @router.patch("/requests/{request_id}/status")
-async def update_request_status(request_id: str, status: str, note: str | None = None,
-                                admin_id: str = AdminUser, db: DB = None):
+async def update_request_status(request_id: str, admin_id: AdminUser, db: DB,
+                                status: str, note: str | None = None):
     repo = ProjectRequestRepository(db)
     req = await repo.find_by_id(request_id)
     if not req: raise NotFoundError("Request")

@@ -7,19 +7,39 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+import bcrypt
 from jose import JWTError, jwt
-from passlib.context import CryptContext
 
 from app.core.config import settings
 
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
-
 # ── Password ──────────────────────────────────────────────────────────────
+# bcrypt is used directly rather than through passlib: passlib 1.7.4 reads
+# `bcrypt.__about__.__version__`, which bcrypt >= 4.1 no longer defines, and
+# on bcrypt 5.x that broken backend detection makes every hash() call raise
+# ValueError. The stored hash format ($2b$...) is identical either way, so
+# hashes written by the passlib version still verify here.
+_BCRYPT_MAX_BYTES = 72
+
+
+def _prepare(plain: str) -> bytes:
+    """bcrypt only consumes the first 72 bytes and 5.x now rejects anything
+    longer instead of silently truncating, so truncate explicitly."""
+    return plain.encode("utf-8")[:_BCRYPT_MAX_BYTES]
+
+
 def hash_password(plain: str) -> str:
-    return pwd_context.hash(plain)
+    return bcrypt.hashpw(_prepare(plain), bcrypt.gensalt()).decode("utf-8")
+
 
 def verify_password(plain: str, hashed: str) -> bool:
-    return pwd_context.verify(plain, hashed)
+    if not plain or not hashed:
+        return False
+    try:
+        return bcrypt.checkpw(_prepare(plain), hashed.encode("utf-8"))
+    except (ValueError, TypeError):
+        # Malformed/legacy hash in the database — treat as a failed login
+        # rather than a 500.
+        return False
 
 # ── JWT ───────────────────────────────────────────────────────────────────
 def _now() -> datetime:
@@ -64,31 +84,23 @@ def hash_token(token: str) -> str:
 COOKIE_ACCESS  = "access_token"
 COOKIE_REFRESH = "refresh_token"
 
-def cookie_kwargs(secure: bool = True) -> dict:
+def cookie_kwargs(secure: bool | None = None) -> dict:
+    """Attributes shared by every auth cookie.
+
+    The frontend (InfinityFree) and this API (Vercel) live on different
+    registrable domains, so the auth cookie is cross-site: it is only sent
+    at all with SameSite=None, and SameSite=None is only accepted over
+    HTTPS with Secure. `delete_cookie` must be given the same attributes
+    or the browser keeps the original cookie on logout.
     """
-    Cross-site cookie config for Vercel backend ↔ InfinityFree frontends.
-    
-    Because the backend (backend-services-eosin.vercel.app) and frontends
-    (tech-by-niteshh.xo.je, admin.tech-by-niteshh.xo.je) are on different
-    domains, cookies MUST use SameSite=None + Secure=True for cross-site
-    credentialed requests (credentials: "include") to work in browsers.
-    
-    SameSite=Lax only works for same-site requests. In production with
-    cross-origin frontend/backend, we need None+Secure.
-    """
-    if secure:
-        # Production: cross-site, requires SameSite=None + Secure
-        return {
-            "httponly": True,
-            "secure": True,
-            "samesite": "none",
-            "domain": None,
-        }
-    else:
-        # Local dev: same-site, Lax is fine
-        return {
-            "httponly": True,
-            "secure": False,
-            "samesite": "lax",
-            "domain": None,
-        }
+    samesite = settings.COOKIE_SAMESITE.lower()
+    is_secure = settings.COOKIE_SECURE if secure is None else secure
+    if samesite == "none":
+        # A SameSite=None cookie without Secure is rejected outright.
+        is_secure = True
+    return {
+        "httponly": True,
+        "secure": is_secure,
+        "samesite": samesite,
+        "path": "/",
+    }

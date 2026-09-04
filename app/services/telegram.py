@@ -58,7 +58,7 @@ class TelegramService:
         budget: str,
         timeline: str,
         request_id: str,
-    ) -> None:
+    ) -> bool:
         name_safe = escape_telegram_html(client_name)
         email_safe = escape_telegram_html(client_email)
         tg_safe = escape_telegram_html(client_telegram or "—")
@@ -82,7 +82,7 @@ class TelegramService:
             "━━━━━━━━━━━━━━━━━━━━\n\n"
             f'🔗 <a href="{view_url}">Open Admin Request</a>'
         )
-        await self.send(msg)
+        return await self.send(msg)
 
     async def send_payment_alert(
         self,
@@ -96,7 +96,7 @@ class TelegramService:
         order_id: str,
         payment_id: str,
         project_id: str,
-    ) -> None:
+    ) -> bool:
         name_safe = escape_telegram_html(client_name)
         email_safe = escape_telegram_html(client_email)
         tg_safe = escape_telegram_html(client_telegram or "—")
@@ -125,8 +125,8 @@ class TelegramService:
             "━━━━━━━━━━━━━━━━━━━━\n\n"
             f'🔗 <a href="{view_url}">Open Admin Project</a>'
         )
-        await self.send(msg)
+        return await self.send(msg)
 
-    async def send_system_alert(self, title: str, body: str) -> None:
+    async def send_system_alert(self, title: str, body: str) -> bool:
         msg = f"⚠️ <b>{escape_telegram_html(title)}</b>\n\n{escape_telegram_html(body)}"
-        await self.send(msg)
+        return await self.send(msg)

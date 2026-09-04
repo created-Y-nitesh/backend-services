@@ -46,8 +46,16 @@ class PortfolioProjectRepository:
         r = await self.col.delete_one({"_id": ObjectId(pid)})
         return r.deleted_count > 0
 
-    async def count(self) -> int:
-        return await self.col.count_documents({})
+    async def count(self, published_only: bool = False, category: Optional[str] = None) -> int:
+        """Total document count. The public listing must pass
+        published_only=True, otherwise its pagination total counts DRAFT and
+        ARCHIVED projects that the list itself never returns."""
+        q: dict = {}
+        if published_only:
+            q["status"] = "PUBLISHED"
+        if category:
+            q["category"] = category
+        return await self.col.count_documents(q)
 
 
 class ClientProjectRepository:

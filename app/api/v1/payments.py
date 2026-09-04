@@ -2,9 +2,12 @@
 # PAYMENTS — Razorpay order creation + webhook + admin view
 # ==========================================================================
 from __future__ import annotations
+import hashlib
+import json
+import logging
 import uuid
 from datetime import datetime, timezone
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from pydantic import BaseModel
 
 from app.api.dependencies import DB, CurrentUser, AdminUser
@@ -15,6 +18,7 @@ from app.services.payments.webhooks import WebhookProcessor
 from app.core.config import settings
 from app.core.exceptions import NotFoundError, ForbiddenError, PaymentError, ValidationError
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["payments"])
 
 
@@ -119,27 +123,42 @@ async def admin_list_payments(admin_id: AdminUser, db: DB, page: int = 1, status
 
 
 @router.post("/webhooks/payment/{provider}")
-async def payment_webhook(provider: str, request: Request, db: DB):
+async def payment_webhook(
+    provider: str, request: Request, background_tasks: BackgroundTasks, db: DB,
+):
+    # 1. Read the RAW body — never re-parse/re-serialize before verifying.
     payload = await request.body()
     signature = request.headers.get("X-Razorpay-Signature", "")
+
+    if provider.lower() != "razorpay":
+        raise HTTPException(status_code=400, detail="Unsupported payment provider.")
+
     processor = WebhookProcessor(db)
 
-    if not processor.verify_signature(payload, signature):
-        from fastapi import HTTPException
+    # 2. Verify signature BEFORE parsing JSON.
+    if not signature or not processor.verify_signature(payload, signature):
+        logger.warning("Rejected webhook: invalid or missing signature.")
         raise HTTPException(status_code=400, detail="Invalid signature.")
 
-    import json
+    # 3. Only now parse JSON.
     try:
         event = json.loads(payload)
     except Exception:
-        from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Invalid JSON payload.")
 
-    event_type = event.get("event", event.get("type", ""))
-    entity = (
-        event.get("payload", {}).get("payment", {}).get("entity")
-        or event.get("data", {}).get("object", {})
-        or {}
-    )
-    await processor.process(event_type, entity)
+    event_type = event.get("event", "")
+    if not event_type:
+        raise HTTPException(status_code=400, detail="Missing event type.")
+
+    # 4. Persist a dedup record for this event, then return 200 immediately.
+    #    Business logic (Mongo updates, Telegram) runs in the background so
+    #    Razorpay is never blocked waiting on it.
+    event_id = event.get("id") or f"{event_type}:{hashlib.sha256(payload).hexdigest()}"
+    is_new = await processor.record_event(event_id, event_type, event)
+    if is_new:
+        background_tasks.add_task(processor.process_event, event_id, event_type, event)
+
+    # 5. Acknowledge the verified webhook. Always 200 for a validly-signed,
+    #    well-formed event — internal processing outcome is tracked
+    #    separately in the webhook_events collection, never surfaced here.
     return {"status": "ok"}

@@ -1,6 +1,5 @@
 # ==========================================================================
 # MAIN — FastAPI application factory
-# Vercel serverless compatible: no persistent background workers.
 # ==========================================================================
 from __future__ import annotations
 import logging
@@ -11,9 +10,12 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
 from starlette.middleware.base import BaseHTTPMiddleware
+from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
 
 from app.core.config import settings
-from app.core.database import connect_db, disconnect_db
+from app.core.limiter import limiter
+from app.core.database import connect_db, disconnect_db, ping as db_ping
 from app.core.exceptions import (
     AppError, app_error_handler, http_error_handler,
     validation_error_handler, unhandled_error_handler,
@@ -30,6 +32,8 @@ logger = logging.getLogger("app")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Starting %s [%s]", settings.APP_NAME, settings.APP_ENV)
+    # connect_db() swallows its own errors: an unreachable database must not
+    # stop the app from booting, or /health can never report *why* it is down.
     await connect_db()
     yield
     await disconnect_db()
@@ -50,8 +54,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
-        # Allow embedding from own origins only
-        response.headers["X-Frame-Options"] = "SAMEORIGIN"
+        response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["X-XSS-Protection"] = "1; mode=block"
         return response
@@ -61,24 +64,27 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title=settings.APP_NAME,
         version=settings.APP_VERSION,
-        # Disable docs in production
         docs_url="/api/docs" if settings.APP_ENV != "production" else None,
         redoc_url="/api/redoc" if settings.APP_ENV != "production" else None,
         openapi_url="/api/openapi.json" if settings.APP_ENV != "production" else None,
         lifespan=lifespan,
     )
 
-    # ── CORS: explicit origins, credentials=True — NO wildcard ────────────
-    # Cross-site credentials (credentials: "include") require exact origins.
-    # The backend (Vercel) and frontends (InfinityFree) are on different
-    # domains so we must list each explicitly.
+    app.state.limiter = limiter
+    app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+    # CORS
+    # allow_credentials=True forbids the "*" wildcard, so every browser
+    # origin that may call this API has to be listed explicitly in
+    # ALLOWED_ORIGINS (comma-separated) or FRONTEND_URL.
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.allowed_origins_list,
         allow_credentials=True,
-        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type", "Authorization", "X-Requested-With"],
+        allow_methods=["*"],
+        allow_headers=["*"],
         expose_headers=["X-Process-Time-Ms"],
+        max_age=600,
     )
 
     app.add_middleware(RequestTimingMiddleware)
@@ -96,18 +102,20 @@ def create_app() -> FastAPI:
 
     @app.get("/health", tags=["health"])
     async def health():
-        from app.core.database import get_client
-        try:
-            await get_client().admin.command("ping")
-            db_status = "ok"
-        except Exception:
-            db_status = "error"
         return {
             "status": "ok",
             "env": settings.APP_ENV,
             "version": settings.APP_VERSION,
-            "db": db_status,
-            "backend": "backend-services-eosin.vercel.app",
+            "db": await db_ping(),
+        }
+
+    @app.get("/", tags=["health"], include_in_schema=False)
+    async def root():
+        return {
+            "name": settings.APP_NAME,
+            "version": settings.APP_VERSION,
+            "api": "/api/v1",
+            "health": "/health",
         }
 
     return app

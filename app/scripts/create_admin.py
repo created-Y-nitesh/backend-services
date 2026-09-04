@@ -15,8 +15,17 @@ async def create_admin():
     from app.models.user import UserRole
     from datetime import datetime, timezone
 
+    # connect_db() is intentionally non-fatal (the API must boot even with
+    # the database down), so verify the connection explicitly here.
     await connect_db()
     db = get_db()
+    try:
+        await db.client.admin.command("ping")
+    except Exception as exc:
+        print(f"❌ Cannot reach MongoDB: {exc}")
+        print("   Check MONGODB_URI and that this machine's IP is on the")
+        print("   Atlas Network Access list.")
+        return
 
     existing = await db["users"].find_one({"role": "ADMIN"})
     if existing:
