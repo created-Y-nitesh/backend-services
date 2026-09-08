@@ -32,7 +32,11 @@ class Settings(BaseSettings):
     JWT_REFRESH_EXPIRE_DAYS: int = 30
 
     # ── CORS ──────────────────────────────────────────────────────────────────
+    # This one API serves two separate browser origins: the public site and
+    # the admin console, each deployed to its own host. Both must be listed,
+    # because allow_credentials=True forbids the "*" wildcard.
     FRONTEND_URL: str = "http://localhost:3000"
+    ADMIN_URL: str = ""
     ALLOWED_ORIGINS: str = "http://localhost:3000,http://localhost:5500"
 
     # Cookies. The frontend and the API are on different domains, so the
@@ -43,8 +47,13 @@ class Settings(BaseSettings):
     @property
     def allowed_origins_list(self) -> List[str]:
         origins = {o.strip().rstrip("/") for o in self.ALLOWED_ORIGINS.split(",") if o.strip()}
-        if self.FRONTEND_URL.strip():
-            origins.add(self.FRONTEND_URL.strip().rstrip("/"))
+        # FRONTEND_URL and ADMIN_URL are always allowed without having to be
+        # repeated in ALLOWED_ORIGINS — forgetting the admin origin there is
+        # otherwise an invisible failure that only shows up as a CORS error
+        # in the console once the admin host is live.
+        for url in (self.FRONTEND_URL, self.ADMIN_URL):
+            if url.strip():
+                origins.add(url.strip().rstrip("/"))
         return sorted(origins)
 
     # ── Google Apps Script ────────────────────────────────────────────────────

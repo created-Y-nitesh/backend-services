@@ -21,6 +21,17 @@ def escape_telegram_html(text: str) -> str:
     return html.escape(str(text or ""), quote=False)
 
 
+def _admin_console_url() -> str:
+    """Base URL of the admin console.
+
+    The console is deployed to its own host (ADMIN_URL), not under the
+    public site any more, so these alert links must not be built from
+    FRONTEND_URL. Falls back to FRONTEND_URL only when ADMIN_URL is unset,
+    which keeps a single-host development setup working.
+    """
+    return (settings.ADMIN_URL or settings.FRONTEND_URL).rstrip("/")
+
+
 class TelegramService:
     def __init__(self):
         self.token = settings.TELEGRAM_BOT_TOKEN
@@ -66,7 +77,11 @@ class TelegramService:
         title_safe = escape_telegram_html(project_title)
         budget_safe = escape_telegram_html(budget)
         timeline_safe = escape_telegram_html(timeline)
-        view_url = f"{settings.FRONTEND_URL}/admin/requests/{escape_telegram_html(request_id)}"
+        request_safe = escape_telegram_html(request_id)
+        # The console is a single-page, tabbed app — it has no per-request
+        # route to deep-link into, so link to the console itself and carry
+        # the id in the message so it can be matched in the Requests tab.
+        view_url = f"{_admin_console_url()}/index.html"
 
         msg = (
             "━━━━━━━━━━━━━━━━━━━━\n"
@@ -79,8 +94,9 @@ class TelegramService:
             f"📦 <b>Project</b>\n{title_safe}\n\n"
             f"💰 <b>Budget</b>\n{budget_safe}\n\n"
             f"⏱ <b>Timeline</b>\n{timeline_safe}\n\n"
+            f"🆔 <b>Request</b>\n<code>{request_safe}</code>\n\n"
             "━━━━━━━━━━━━━━━━━━━━\n\n"
-            f'🔗 <a href="{view_url}">Open Admin Request</a>'
+            f'🔗 <a href="{view_url}">Open Admin Console → Requests</a>'
         )
         return await self.send(msg)
 
@@ -106,7 +122,9 @@ class TelegramService:
         pay_safe = escape_telegram_html(payment_id)
         amt_str = f"₹{amount:,.2f}" if currency.upper() == "INR" else f"{currency} {amount:,.2f}"
         now_ist = datetime.now(tz=timezone.utc).strftime("%d %b %Y, %H:%M UTC")
-        view_url = f"{settings.FRONTEND_URL}/admin/projects/{escape_telegram_html(project_id)}"
+        # See _admin_console_url(): the console has no per-project route, so
+        # this links to the console root rather than a 404 on the public site.
+        view_url = f"{_admin_console_url()}/index.html"
 
         msg = (
             "━━━━━━━━━━━━━━━━━━━━\n"
@@ -123,7 +141,7 @@ class TelegramService:
             f"🔑 <b>Payment</b>\n<code>{pay_safe}</code>\n\n"
             f"🕒 {now_ist}\n\n"
             "━━━━━━━━━━━━━━━━━━━━\n\n"
-            f'🔗 <a href="{view_url}">Open Admin Project</a>'
+            f'🔗 <a href="{view_url}">Open Admin Console → Payments</a>'
         )
         return await self.send(msg)
 
