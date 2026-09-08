@@ -2,9 +2,20 @@
 
 FastAPI + MongoDB + Razorpay + Gemini + Telegram + Google Apps Script
 
-Production:
-- Frontend: `https://tech-by-niteshh.xo.je` (InfinityFree, static)
-- Backend:  `https://backend-services-eosin.vercel.app` (Vercel, serverless)
+Production — three separately deployed pieces, one backend serving both browser origins:
+
+| Piece | Folder | Host | URL |
+|---|---|---|---|
+| Public site | `frontend/` | InfinityFree | `https://techbyniteshh.wuaze.com` |
+| Admin console | `admin/` | InfinityFree (subdomain) | `https://admin.tech-by-niteshh.xo.je` |
+| API | `backend/` | Vercel (serverless) | `https://backend-services-eosin.vercel.app` |
+
+The admin console is deployed to its own origin so that a vulnerability in
+(or defacement of) the public site cannot reach the admin UI, and so the
+admin host can be blanket-`noindex`ed and firewalled independently. It is
+*not* a second security boundary on its own: every `/api/v1/admin/*` route
+is guarded server-side by `Depends(require_admin)`, which is what actually
+enforces the ADMIN role.
 
 ---
 
@@ -47,8 +58,9 @@ Required values:
 - `GEMINI_API_KEY` — From Google AI Studio (aistudio.google.com)
 - `PAYMENT_PUBLIC_KEY` + `PAYMENT_SECRET_KEY` + `PAYMENT_WEBHOOK_SECRET` — From Razorpay dashboard (webhook secret is a *separate* value from the API secret — see below)
 - `GOOGLE_APPS_SCRIPT_URL` + `GOOGLE_APPS_SCRIPT_SECRET` — See step 4
-- `FRONTEND_URL` — `https://tech-by-niteshh.xo.je`
-- `ALLOWED_ORIGINS` — `https://tech-by-niteshh.xo.je` (add a comma-separated second origin only if a `www.` variant is actually served)
+- `FRONTEND_URL` — `https://techbyniteshh.wuaze.com` (public site origin)
+- `ADMIN_URL` — `https://admin.tech-by-niteshh.xo.je` (admin console origin; also used to build the "Open Admin Console" links in Telegram alerts)
+- `ALLOWED_ORIGINS` — both of the above, comma-separated. `FRONTEND_URL` and `ADMIN_URL` are added to the CORS list automatically, so listing them here is belt-and-braces; add any further origin (a `www.` variant, a staging host) explicitly.
 
 ### 3. Create admin account
 
@@ -116,8 +128,9 @@ reports `"db": "error"`.
 | `MONGODB_URI` | the Atlas SRV string |
 | `MONGODB_DATABASE` | `nitesh_studio` |
 | `JWT_SECRET` | 64 random bytes (`openssl rand -hex 64`) |
-| `FRONTEND_URL` | `https://tech-by-niteshh.xo.je` |
-| `ALLOWED_ORIGINS` | `https://tech-by-niteshh.xo.je` |
+| `FRONTEND_URL` | `https://techbyniteshh.wuaze.com` |
+| `ADMIN_URL` | `https://admin.tech-by-niteshh.xo.je` |
+| `ALLOWED_ORIGINS` | `https://techbyniteshh.wuaze.com,https://admin.tech-by-niteshh.xo.je` |
 | `COOKIE_SAMESITE` | `none` |
 | `COOKIE_SECURE` | `true` |
 | `AUTO_CREATE_INDEXES` | `false` |
@@ -127,9 +140,11 @@ reports `"db": "error"`.
 | `GEMINI_MODEL` | `gemini-2.5-flash` |
 | `PAYMENT_*` | from the Razorpay dashboard |
 
-`ALLOWED_ORIGINS` must list the frontend origin exactly (scheme + host, no
-trailing slash). CORS with credentials cannot use a wildcard, so an origin
-that is missing here is simply blocked by the browser.
+`ALLOWED_ORIGINS` must list **both** frontend origins exactly (scheme +
+host, no trailing slash). CORS with credentials cannot use a wildcard, so an
+origin that is missing here is simply blocked by the browser. Forgetting the
+admin origin is the classic symptom: the public site works and the admin
+console fails every request with a CORS error.
 
 ### 3. Deploy and verify
 
@@ -160,42 +175,86 @@ python -m app.scripts.init_db
 python -m app.scripts.create_admin
 ```
 
-### 6. Point the frontend at the deployment
+### 6. Point the two frontends at the deployment
 
-`frontend/js/config.js` already targets
-`https://backend-services-eosin.vercel.app/api/v1`. If the deployment URL
-changes, that single line is the only thing to update.
+There are exactly **two** files holding the API URL, one per frontend:
+
+- `frontend/js/config.js` → `API_BASE_URL`
+- `admin/js/config.js` → `API_BASE_URL`
+
+Both already target `https://backend-services-eosin.vercel.app/api/v1`. If
+the deployment URL changes, those two lines are the only things to update.
 
 ---
 
 ## Frontend on InfinityFree
 
-Upload the **contents** of `frontend/` into `htdocs/` — `index.html` must sit
-at the domain root, because every page links its assets root-absolutely
-(`/css/base.css`, `/js/main.js`). The included `.htaccess` forces HTTPS, sets
-the JavaScript MIME type that `<script type="module">` requires, and maps
-`/about` to `/about.html`.
+Upload the **contents** of `frontend/` into the public site's `htdocs/` —
+`index.html` must sit at the domain root, because every page links its
+assets root-absolutely (`/css/base.css`, `/js/main.js`). The included
+`.htaccess` forces HTTPS, sets the JavaScript MIME type that
+`<script type="module">` requires, and maps `/about` to `/about.html`.
 
-### Why the frontend and backend being on different domains matters
+`frontend/` contains **no admin files** — the console was moved out to the
+top-level `admin/` folder when it got its own host.
 
-`tech-by-niteshh.xo.je` and `*.vercel.app` are different registrable domains,
-so the auth cookie is a **third-party cookie**. Two things follow, and both
-are already handled:
+---
+
+## Admin console on its own subdomain
+
+Create `admin.tech-by-niteshh.xo.je` in the InfinityFree control panel
+(Subdomains → add), wait for the SSL certificate to be issued, then upload
+the **contents** of `admin/` into *that* subdomain's `htdocs/`. As with the
+public site, the files go at the host root: `index.html`, `login.html`,
+`admin.js`, `admin.css`, `css/`, `js/`.
+
+### Why the console carries its own copy of `js/` and `css/`
+
+A different origin cannot import the public site's modules, and
+`/js/api/client.js` would simply 404 on the admin host. So `admin/js/`
+holds copies of the five modules the console actually uses (`api/client.js`,
+`api/token-store.js`, `api/auth.js`, `components/toast.js`,
+`components/confirm.js`, `components/modal.js`, `core/utils.js`) plus its own
+`js/config.js`. **These are copies, not links** — a change to
+`frontend/js/api/client.js` has to be mirrored into `admin/js/api/client.js`
+by hand.
+
+### Why the console needs its own `login.html`
+
+`localStorage` is partitioned per origin. A token written by
+`techbyniteshh.wuaze.com` is unreadable from `admin.tech-by-niteshh.xo.je`,
+so the Bearer fallback (see below) can only be populated by a sign-in that
+happens *on the admin host*. `admin/login.html` does exactly that, and
+refuses — and immediately logs out — any account whose role is not `ADMIN`.
+
+### Why the frontends and backend being on different domains matters
+
+The public site, the admin console and `*.vercel.app` are all different
+registrable domains, so the auth cookie is a **third-party cookie** for both
+frontends. Two things follow, and both are already handled:
 
 1. The cookie is issued `SameSite=None; Secure` (`COOKIE_SAMESITE=none`).
    With the default `Lax` the browser would never send it back at all.
 2. Safari blocks third-party cookies outright and Chrome does whenever the
    user has them disabled, so `/auth/login` and `/auth/refresh` also return
-   the tokens in the response body. The frontend mirrors them into
-   `localStorage` (`js/api/token-store.js`) and sends
+   the tokens in the response body. Each frontend mirrors them into its own
+   origin's `localStorage` (`js/api/token-store.js`) and sends
    `Authorization: Bearer …`, which the backend accepts as an equal
    alternative. The cookie is used when the browser allows it; the header is
    the fallback when it does not.
 
-Putting the API on a subdomain of the frontend's domain (e.g.
-`api.tech-by-niteshh.xo.je`) would make them same-site and remove the need
-for the fallback — but InfinityFree cannot proxy to Vercel, so the two-domain
-setup stands.
+Putting the API on a subdomain of a frontend's domain (e.g.
+`api.tech-by-niteshh.xo.je`) would make that pair same-site and remove the
+need for the fallback — but InfinityFree cannot proxy to Vercel, so the
+multi-domain setup stands.
+
+### CORS
+
+`ALLOWED_ORIGINS` must list each frontend origin exactly (scheme + host, no
+trailing slash); `FRONTEND_URL` and `ADMIN_URL` are folded in automatically.
+CORS with credentials cannot use a wildcard, so an origin that is missing is
+simply blocked by the browser — the symptom is a console CORS error on the
+admin host while the public site works fine.
 
 ---
 
@@ -205,7 +264,7 @@ setup stands.
 
 Razorpay Dashboard → **Account & Settings → Webhooks → Add New Webhook**:
 - URL: `https://backend-services-eosin.vercel.app/api/v1/webhooks/payment/razorpay`
-  (never the frontend host — `tech-by-niteshh.xo.je` is InfinityFree, not FastAPI)
+  (never the frontend host — `techbyniteshh.wuaze.com` is InfinityFree, not FastAPI)
 - Secret: generate a new dedicated secret here — this is **not** the same as `PAYMENT_SECRET_KEY`. Copy it into `PAYMENT_WEBHOOK_SECRET`.
 - Events to select: `payment.captured`, `payment.failed`, `refund.created`
   - Deliberately **not** `payment.authorized` — an authorized payment can still fail to capture, so only `payment.captured` drives the success flow.
@@ -298,10 +357,15 @@ Uses `mongomock-motor` to fake MongoDB — no real database needed to run the su
 ## Architecture
 
 ```
-tech-by-niteshh.xo.je (frontend, static — InfinityFree)
-        │  HTTPS / JSON, credentials: include
-        ▼
+techbyniteshh.wuaze.com              admin.tech-by-niteshh.xo.je
+(public site, static —               (admin console, static —
+ InfinityFree, frontend/)             InfinityFree subdomain, admin/)
+        │                                        │
+        │      HTTPS / JSON, credentials: include │
+        └──────────────────┬─────────────────────┘
+                           ▼
 backend-services-eosin.vercel.app — FastAPI  /api/v1/*
+   (public + client routes)   (/admin/* — Depends(require_admin))
         │
    ┌────┼──────────────┐
    ▼    ▼              ▼
